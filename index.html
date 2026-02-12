@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mini Search Engine (Simple)</title>
+  <style>
+    body{
+      margin:0;
+      font-family: Arial, sans-serif;
+      background:#f5f6fa;
+      color:#111;
+    }
+    .wrap{max-width:1000px;margin:0 auto;padding:18px;}
+    .top{
+      background:#fff;
+      border:1px solid #ddd;
+      padding:12px;
+      border-radius:10px;
+      margin-bottom:12px;
+    }
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+    input{
+      flex:1;
+      min-width:220px;
+      padding:10px;
+      border:1px solid #ccc;
+      border-radius:8px;
+      outline:none;
+    }
+    select, button{
+      padding:10px;
+      border:1px solid #ccc;
+      border-radius:8px;
+      background:#fff;
+      cursor:pointer;
+    }
+    button{background:#2563eb;color:#fff;border-color:#2563eb;}
+    button:hover{opacity:.92}
+    .grid{
+      display:grid;
+      grid-template-columns: 1.2fr .8fr;
+      gap:12px;
+    }
+    @media (max-width: 900px){ .grid{grid-template-columns:1fr} }
+    .card{
+      background:#fff;
+      border:1px solid #ddd;
+      border-radius:10px;
+      padding:12px;
+    }
+    .muted{color:#666;font-size:12px}
+    .res{
+      border:1px solid #e3e3e3;
+      border-radius:10px;
+      padding:10px;
+      margin-top:10px;
+      cursor:pointer;
+    }
+    .res:hover{background:#fafafa}
+    .title{font-weight:bold;margin-bottom:4px}
+    .path{font-size:12px;color:#666;margin-bottom:6px}
+    mark{background:#dff7ff;padding:0 3px;border-radius:6px}
+    .pageItem{
+      border:1px solid #e3e3e3;
+      border-radius:10px;
+      padding:10px;
+      margin-top:10px;
+      cursor:pointer;
+    }
+    .pageItem:hover{background:#fafafa}
+    .viewer{
+      margin-top:12px;
+      border-top:1px solid #eee;
+      padding-top:12px;
+    }
+    pre{
+      margin:0;
+      white-space:pre-wrap;
+      line-height:1.5;
+      font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div style="font-weight:bold;">Mini Search Engine (Simple)</div>
+    <div class="muted">Single HTML • HTML/CSS/JS</div>
+
+    <div class="row" style="margin-top:10px;">
+      <input id="q" placeholder='Search... (example: crawler, "inverted index")' />
+      <select id="mode" title="Search mode">
+        <option value="normal" selected>Normal</option>
+        <option value="title">Title only</option>
+        <option value="exact">Exact phrase</option>
+        <option value="any">Any words (OR)</option>
+        <option value="all">All words (AND)</option>
+      </select>
+      <button id="searchBtn">Search</button>
+    </div>
+
+    <div class="muted" id="status" style="margin-top:8px;">Ready</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div style="font-weight:bold;">Results</div>
+      <div id="results" class="muted" style="margin-top:8px;">Type something and search.</div>
+
+      <div id="viewer" class="viewer" style="display:none;">
+        <div style="font-weight:bold;" id="viewTitle"></div>
+        <div class="muted" id="viewPath" style="margin-bottom:8px;"></div>
+        <pre id="viewText"></pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:bold;">Pages</div>
+      <div class="muted">Click a page to open it.</div>
+      <div id="pageList"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // Simple embedded pages (indexable content)
+  const PAGES = [
+    {
+      id:"home",
+      path:"/index.html",
+      title:"Home",
+      html:`<h1>Mini Search</h1>
+            <p>This is the home page. Topics: crawling, indexing, inverted index, ranking, BM25.</p>
+            <p>Try search: crawler, indexing, ranking, BM25, inverted index.</p>`
+    },
+    {
+      id:"about",
+      path:"/about.html",
+      title:"About",
+      html:`<h1>About</h1>
+            <p>This mini search engine indexes these local pages and searches them.</p>
+            <p>It uses tokenization + a small inverted index in JavaScript.</p>`
+    },
+    {
+      id:"search",
+      path:"/docs/search.html",
+      title:"How Search Works",
+      html:`<h1>How Search Works</h1>
+            <p>Pipeline: crawler → indexer → ranker → UI.</p>
+            <p>Indexing builds an inverted index: term → documents.</p>
+            <p>Ranking can start with TF-IDF.</p>`
+    },
+    {
+      id:"ranking",
+      path:"/docs/ranking.html",
+      title:"Ranking Basics",
+      html:`<h1>Ranking Basics</h1>
+            <p>Ranking often uses BM25 or TF-IDF to score documents.</p>
+            <p>You can boost title matches for better relevance.</p>`
+    }
+  ];
+
+  const STOP = new Set(["a","an","and","are","as","at","be","but","by","for","from","has","have","in","is","it","of","on","or","that","the","to","was","were","with","you","your"]);
+
+  let INDEX = null; // {docs: Map(id -> doc), inv: Map(term -> Set(docId))}
+
+  function stripHtml(html){
+    const d = document.createElement("div");
+    d.innerHTML = html;
+    return (d.textContent || d.innerText || "").replace(/\s+/g," ").trim();
+  }
+
+  function tokenize(text){
+    return text.toLowerCase()
+      .replace(/[^a-z0-9\s]+/g," ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .filter(t => t.length > 1)
+      .filter(t => !STOP.has(t));
+  }
+
+  function parseQuery(q){
+    // Extract phrases in quotes
+    const phrases = [];
+    q.replace(/"([^"]+)"/g, (_,p)=>{ phrases.push(p.toLowerCase().trim()); return ""; });
+    const remaining = q.replace(/"[^"]*"/g," ");
+    const terms = tokenize(remaining);
+    return {terms, phrases};
+  }
+
+  function buildIndex(){
+    const docs = new Map();
+    const inv = new Map();
+
+    for (const p of PAGES){
+      const text = stripHtml(p.html);
+      const all = (p.title + " " + text);
+      const toks = tokenize(all);
+
+      const tf = new Map();
+      for (const t of toks) tf.set(t, (tf.get(t)||0)+1);
+
+      docs.set(p.id, {...p, text, tf});
+
+      for (const term of tf.keys()){
+        if (!inv.has(term)) inv.set(term, new Set());
+        inv.get(term).add(p.id);
+      }
+    }
+    INDEX = {docs, inv};
+  }
+
+  function highlight(text, terms, phrases){
+    let s = text;
+    // highlight phrases first
+    for (const ph of [...phrases].sort((a,b)=>b.length-a.length)){
+      const re = new RegExp(ph.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), "ig");
+      s = s.replace(re, m => `<mark>${m}</mark>`);
+    }
+    // then terms
+    for (const t of [...new Set(terms)].sort((a,b)=>b.length-a.length)){
+      const re = new RegExp("\\b"+t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b", "ig");
+      s = s.replace(re, m => `<mark>${m}</mark>`);
+    }
+    return s;
+  }
+
+  function makeSnippet(doc, q){
+    const text = (doc.title + " - " + doc.text).replace(/\s+/g," ").trim();
+    const lower = text.toLowerCase();
+    const idx = lower.indexOf(q.toLowerCase().trim());
+    const L = 160;
+    if (idx === -1) return text.slice(0,L) + (text.length>L ? "..." : "");
+    const start = Math.max(0, idx-50);
+    const end = Math.min(text.length, idx+110);
+    let snip = text.slice(start,end);
+    if (start>0) snip = "..." + snip;
+    if (end<text.length) snip += "...";
+    return snip;
+  }
+
+  function search(q, mode){
+    q = q.trim();
+    if (!q) return [];
+
+    const {terms, phrases} = parseQuery(q);
+
+    // candidates (union postings)
+    const candidates = new Set();
+    for (const t of terms){
+      const set = INDEX.inv.get(t);
+      if (set) for (const id of set) candidates.add(id);
+    }
+    // If only phrase, search all docs
+    if (!terms.length && phrases.length) for (const id of INDEX.docs.keys()) candidates.add(id);
+
+    const results = [];
+
+    for (const id of candidates){
+      const doc = INDEX.docs.get(id);
+      const hay = (doc.title + " " + doc.text).toLowerCase();
+
+      if (mode === "title"){
+        if (!doc.title.toLowerCase().includes(q.toLowerCase())) continue;
+      } else if (mode === "exact"){
+        const needle = q.toLowerCase().replace(/\s+/g," ").trim();
+        if (!hay.replace(/\s+/g," ").includes(needle)) continue;
+      } else if (mode === "any"){
+        if (terms.length && !terms.some(t => doc.tf.has(t))) continue;
+      } else if (mode === "all"){
+        if (terms.length && !terms.every(t => doc.tf.has(t))) continue;
+      }
+
+      // phrases must match if provided
+      if (phrases.length && !phrases.every(ph => hay.includes(ph))) continue;
+
+      // simple score: sum of term frequencies (+ title boost)
+      let score = 0;
+      const titleLower = doc.title.toLowerCase();
+      for (const t of terms){
+        const tf = doc.tf.get(t)||0;
+        score += tf;
+        if (titleLower.includes(t) && tf>0) score += 1;
+      }
+      if (!terms.length && phrases.length) score = 1;
+
+      const snippet = makeSnippet(doc, q);
+      results.push({
+        id: doc.id,
+        title: doc.title,
+        path: doc.path,
+        score,
+        snippetHtml: highlight(snippet, terms, phrases)
+      });
+    }
+
+    results.sort((a,b)=>b.score-a.score);
+    return results.slice(0,10);
+  }
+
+  function openPage(id){
+    const doc = INDEX.docs.get(id);
+    if (!doc) return;
+    document.getElementById("viewer").style.display = "block";
+    document.getElementById("viewTitle").textContent = doc.title;
+    document.getElementById("viewPath").textContent = doc.path;
+    document.getElementById("viewText").textContent = stripHtml(doc.html);
+  }
+
+  function renderPages(){
+    const box = document.getElementById("pageList");
+    box.innerHTML = "";
+    for (const p of PAGES){
+      const d = document.createElement("div");
+      d.className = "pageItem";
+      d.innerHTML = `<div style="font-weight:bold">${p.title}</div><div class="muted">${p.path}</div>`;
+      d.onclick = () => openPage(p.id);
+      box.appendChild(d);
+    }
+  }
+
+  function run(){
+    const q = document.getElementById("q").value;
+    const mode = document.getElementById("mode").value;
+
+    const t0 = performance.now();
+    const res = search(q, mode);
+    const ms = Math.round(performance.now() - t0);
+
+    document.getElementById("status").textContent = `Results: ${res.length} • ${ms}ms`;
+
+    const box = document.getElementById("results");
+    if (!q.trim()){
+      box.className = "muted";
+      box.innerHTML = "Type something and search.";
+      return;
+    }
+    if (!res.length){
+      box.className = "muted";
+      box.innerHTML = "No results.";
+      return;
+    }
+
+    box.className = "";
+    box.innerHTML = "";
+    for (const r of res){
+      const d = document.createElement("div");
+      d.className = "res";
+      d.innerHTML = `
+        <div class="title">${r.title}</div>
+        <div class="path">${r.path}</div>
+        <div>${r.snippetHtml}</div>
+      `;
+      d.onclick = () => openPage(r.id);
+      box.appendChild(d);
+    }
+  }
+
+  // init
+  buildIndex();
+  renderPages();
+  openPage("home");
+
+  document.getElementById("searchBtn").onclick = run;
+  document.getElementById("q").addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+</script>
+</body>
+</html>
